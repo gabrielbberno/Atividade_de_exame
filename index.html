@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="pt-BR"> <!-- Define o idioma da página como Português do Brasil -->
+<head>
+  <meta charset="UTF-8" /> <!-- Suporte a acentos e caracteres especiais -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" /> <!-- Ajusta o tamanho da tela no celular e bloqueia zoom acidental -->
+  <title>RA - Sistema Solar Interativo</title> <!-- Título exibido na aba do navegador -->
+
+  <!-- Bibliotecas principais da Realidade Aumentada -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script> <!-- Biblioteca A-Frame: cria e renderiza objetos 3D no navegador -->
+  <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script> <!-- Biblioteca AR.js: acessa a câmera e detecta o marcador HIRO -->
+
+  <style>
+    /* Estilização geral para a câmera ocupar 100% da janela sem barras de rolagem */
+    html, body {
+      margin: 0;               /* Remove margens externas */
+      padding: 0;              /* Remove preenchimentos internos */
+      width: 100%;             /* Largura total da tela */
+      height: 100%;            /* Altura total da tela */
+      overflow: hidden;        /* Esconde barras de rolagem */
+      font-family: Arial, sans-serif; /* Define a fonte dos textos na interface */
+    }
+
+    /* Barra de instrução discreta no topo da tela */
+    #dica-topo {
+      position: fixed;         /* Fixa no topo sobre a câmera */
+      top: 12px;               /* Distância de 12px da borda superior */
+      left: 50%;               /* Centraliza horizontalmente */
+      transform: translateX(-50%); /* Corrige o centro exato */
+      background: rgba(15, 23, 42, 0.85); /* Fundo azul-escuro semitransparente */
+      color: #f8fafc;          /* Cor do texto branco-gelo */
+      padding: 8px 14px;       /* Espaçamento interno */
+      border-radius: 20px;     /* Bordas arredondadas */
+      border: 1px solid #38bdf8; /* Borda azul claro */
+      font-size: 13px;         /* Tamanho da letra */
+      z-index: 10;             /* Mantém acima do vídeo da câmera */
+      pointer-events: none;    /* Permite clicar "através" da dica sem bloquear toques */
+      white-space: nowrap;     /* Evita quebra de linha */
+    }
+
+    /* Cartão flutuante em HTML 2D que aparece ao lado do planeta clicado */
+    #painel-flutuante {
+      position: fixed;         /* Posicionamento livre sobre a tela */
+      top: 0;                  /* Posição vertical inicial (atualizada via JS) */
+      left: 0;                 /* Posição horizontal inicial (atualizada via JS) */
+      width: 220px;            /* Largura fixa do cartão informativo */
+      background: rgba(15, 23, 42, 0.94); /* Fundo escuro quase opaco para boa leitura */
+      color: #f8fafc;          /* Texto claro */
+      padding: 10px 12px;      /* Espaçamento interno */
+      border-radius: 10px;     /* Cantos arredondados */
+      border: 1.5px solid #38bdf8; /* Contorno azul claro */
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6); /* Sombra para destacar do fundo */
+      z-index: 20;             /* Fica acima de todos os outros elementos */
+      display: none;           /* Começa oculto até o usuário clicar em um planeta */
+      pointer-events: auto;    /* Permite clicar no botão de fechar (✕) */
+      transform: translate(18px, -50%); /* Desloca o cartão 18px para a direita do planeta */
+    }
+
+    /* Pequena seta lateral esquerda apontando para o planeta */
+    #painel-flutuante::before {
+      content: "";
+      position: absolute;
+      left: -8px;              /* Posiciona a seta na borda esquerda do cartão */
+      top: 50%;                /* Centraliza verticalmente */
+      transform: translateY(-50%);
+      border-top: 8px solid transparent;
+      border-bottom: 8px solid transparent;
+      border-right: 8px solid #38bdf8; /* Desenha um triângulo azul apontando para a esquerda */
+    }
+
+    /* Classe ativada via JS quando o planeta está muito à direita da tela */
+    #painel-flutuante.lado-esquerdo {
+      transform: translate(calc(-100% - 18px), -50%); /* Joga o cartão para a esquerda do planeta */
+    }
+
+    /* Inverte a seta lateral quando o cartão vai para o lado esquerdo */
+    #painel-flutuante.lado-esquerdo::before {
+      left: auto;
+      right: -8px;             /* Coloca a seta na borda direita do cartão */
+      border-right: none;
+      border-left: 8px solid #38bdf8; /* Triângulo apontando para a direita */
+    }
+
+    /* Cabeçalho interno do cartão (título + botão fechar) */
+    #cabecalho-painel {
+      display: flex;
+      justify-content: space-between; /* Título na esquerda, botão ✕ na direita */
+      align-items: center;
+      margin-bottom: 5px;
+    }
+
+    #titulo-astro {
+      margin: 0;
+      font-size: 14px;         /* Tamanho do nome do planeta no cartão */
+      color: #38bdf8;          /* Destaque em azul claro */
+    }
+
+    #btn-fechar {
+      background: transparent; /* Sem fundo */
+      border: none;            /* Sem borda */
+      color: #94a3b8;          /* Cor cinza suave */
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+      padding: 0 2px;
+      line-height: 1;
+    }
+
+    #descricao-astro {
+      margin: 0;
+      font-size: 12px;         /* Tamanho do texto explicativo */
+      line-height: 1.35;       /* Espaçamento entre linhas */
+      color: #e2e8f0;
+    }
+  </style>
+
+  <script>
+    // Componente personalizado do A-Frame: faz a linha, a seta e o nome girarem sempre de frente para a câmera
+    AFRAME.registerComponent("olhar-camera", {
+      tick: function () { // Executa continuamente a cada quadro (frame) da animação
+        const camera = this.el.sceneEl && this.el.sceneEl.camera; // Obtém a câmera ativa da cena
+        if (!camera) return;
+        const posCamera = new THREE.Vector3(); // Cria um vetor 3D para guardar a posição da câmera
+        camera.getWorldPosition(posCamera);    // Lê a posição real da câmera no espaço 3D
+        this.el.object3D.lookAt(posCamera);    // Orienta o texto/seta para olhar diretamente para a câmera
+      }
+    });
+  </script>
+</head>
+<body>
+
+  <!-- Dica fixa no topo -->
+  <div id="dica-topo">Aponte para o marcador HIRO e toque em um planeta</div>
+
+  <!-- Cartão flutuante que exibe o nome e a característica do planeta selecionado -->
+  <div id="painel-flutuante">
+    <div id="cabecalho-painel">
+      <h2 id="titulo-astro">Planeta</h2> <!-- Preenchido dinamicamente ao clicar -->
+      <button id="btn-fechar" title="Fechar">✕</button> <!-- Botão para fechar o cartão -->
+    </div>
+    <p id="descricao-astro"></p> <!-- Descrição preenchida dinamicamente ao clicar -->
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CENA DE REALIDADE AUMENTADA (A-Frame + AR.js)                         -->
+  <!-- ===================================================================== -->
+  <a-scene
+    id="cena-ra"
+    arjs="sourceType: webcam; debugUIEnabled: false; trackingMethod: best;" 
+    renderer="antialias: true; alpha: true;" 
+    vr-mode-ui="enabled: false"
+  >
+    <!-- Iluminação 3D para dar volume, brilho e sombra às esferas -->
+    <a-light type="ambient" color="#FFFFFF" intensity="0.75"></a-light> <!-- Luz geral suave -->
+    <a-light type="directional" color="#FFF7ED" intensity="1.2" position="2 4 3"></a-light> <!-- Luz direcional para gerar relevo 3D -->
+    <a-light type="point" color="#FDB813" intensity="1.4" distance="6" decay="1.5" position="0 0.25 0"></a-light> <!-- Luz irradiando do Sol no centro -->
+
+    <!-- MARCADOR HIRO: tudo dentro desta tag só aparece quando a câmera reconhece o marcador -->
+    <a-marker
+      id="marcador-hiro"
+      preset="hiro"
+      smooth="true"
+      smoothCount="10"
+      smoothTolerance="0.01"
+      smoothThreshold="5"
+    >
+      <!-- Container principal do Sistema Solar: -->
+      <!-- position="x y z" -> altura y=0.18 faz os planetas flutuarem acima do marcador -->
+      <!-- scale="x y z"    -> tamanho geral (0.65 = 65% do tamanho original) -->
+      <a-entity id="sistema-solar" position="0 0.18 0" scale="0.65 0.65 0.65"></a-entity>
+    </a-marker>
+
+    <!-- Câmera virtual que acompanha a webcam do dispositivo -->
+    <a-entity camera></a-entity>
+  </a-scene>
+
+  <!-- ===================================================================== -->
+  <!-- SCRIPT PRINCIPAL: CRIAÇÃO DOS OBJETOS 3D E LÓGICA DE INTERAÇÃO        -->
+  <!-- ===================================================================== -->
+  <script>
+    // =========================================================================
+    // [DESTAQUE PARA O VÍDEO - ALTERAÇÃO AO VIVO NO CÓDIGO]
+    // É AQUI que os dados e parâmetros visuais de cada astro são definidos!
+    // Para demonstrar uma alteração ao vivo no vídeo, mude por exemplo na TERRA:
+    //   - raioPlaneta: 0.080  ---> mude para 0.22 (deixa a Terra gigante)
+    //   - cor: "#2563EB"      ---> mude para "#10B981" (muda a Terra de azul para verde)
+    //   - duracaoGiro: 6000   ---> mude para 1000 (faz o planeta girar 6x mais rápido)
+    // Depois salve o arquivo (Ctrl+S) e mostre o efeito imediato na câmera!
+    // =========================================================================
+    const astros = [
+      {
+        id: "sol",                    // Identificador único
+        nome: "Sol",                  // Nome exibido na seta 3D
+        titulo: "Sol (Estrela)",      // Título exibido no cartão ao clicar
+        descricao: "Estrela central do Sistema Solar. Composto principalmente de hidrogênio e hélio, concentra 99,86% de toda a massa do sistema.",
+        raioOrbita: 0,                // 0 = fica fixo no centro do sistema
+        angulo: 0,                    // Ângulo inicial (0 graus)
+        raioPlaneta: 0.145,           // Dimensão (raio) da esfera 3D do Sol
+        cor: "#FDB813",               // Cor amarela em hexadecimal
+        emissive: "#F59E0B",          // Cor do brilho próprio da estrela
+        emissiveIntensity: 0.55,      // Intensidade do brilho próprio
+        duracaoGiro: 12000            // Tempo em milissegundos para completar 1 rotação (12s)
+      },
+      {
+        id: "mercurio",
+        nome: "Mercurio",
+        titulo: "1. Mercúrio",
+        descricao: "Menor planeta e o mais próximo do Sol. Quase não possui atmosfera, apresentando grandes variações de temperatura entre o dia e a noite.",
+        raioOrbita: 0.28,             // Raio da 1ª órbita branca ao redor do Sol
+        angulo: 30,                   // Posição angular na órbita (30 graus)
+        raioPlaneta: 0.058,           // Raio da esfera 3D de Mercúrio
+        cor: "#9CA3AF",               // Cor cinza em hexadecimal
+        duracaoGiro: 8000             // 8 segundos por rotação
+      },
+      {
+        id: "venus",
+        nome: "Venus",
+        titulo: "2. Vênus",
+        descricao: "Planeta mais quente do Sistema Solar devido ao intenso efeito estufa provocado por sua densa atmosfera de gás carbônico.",
+        raioOrbita: 0.40,             // Raio da 2ª órbita
+        angulo: 155,                  // Posição angular (155 graus)
+        raioPlaneta: 0.072,           // Raio da esfera 3D de Vênus
+        cor: "#FBBF24",               // Cor amarelo-dourado
+        duracaoGiro: 9000
+      },
+      {
+        id: "terra",
+        nome: "Terra",
+        titulo: "3. Terra",
+        descricao: "Terceiro planeta a partir do Sol e o único conhecido por abrigar vida, graças à presença de água líquida e atmosfera protetora.",
+        raioOrbita: 0.53,             // Raio da 3ª órbita
+        angulo: 275,                  // Posição angular (275 graus)
+        raioPlaneta: 0.080,           // <-- [EXEMPLO PARA ALTERAR NO VÍDEO]: mude 0.080 para 0.20
+        cor: "#2563EB",               // <-- [EXEMPLO PARA ALTERAR NO VÍDEO]: mude "#2563EB" (azul) para "#10B981" (verde)
+        duracaoGiro: 6000             // <-- [EXEMPLO PARA ALTERAR NO VÍDEO]: mude 6000 para 1000 (giro rápido)
+      },
+      {
+        id: "marte",
+        nome: "Marte",
+        titulo: "4. Marte",
+        descricao: "Conhecido como Planeta Vermelho pelo óxido de ferro em sua superfície. Abriga o Monte Olimpo, o maior vulcão do Sistema Solar.",
+        raioOrbita: 0.66,             // Raio da 4ª órbita
+        angulo: 80,                   // Posição angular (80 graus)
+        raioPlaneta: 0.068,           // Raio da esfera 3D de Marte
+        cor: "#DC2626",               // Cor vermelha
+        duracaoGiro: 6500
+      },
+      {
+        id: "jupiter",
+        nome: "Jupiter",
+        titulo: "5. Júpiter",
+        descricao: "Maior planeta do Sistema Solar. É um gigante gasoso famoso pela Grande Mancha Vermelha, uma tempestade gigantesca.",
+        raioOrbita: 0.81,             // Raio da 5ª órbita
+        angulo: 205,                  // Posição angular (205 graus)
+        raioPlaneta: 0.125,           // Raio da esfera 3D de Júpiter
+        cor: "#D97706",               // Cor laranja-terroso
+        duracaoGiro: 4500
+      },
+      {
+        id: "saturno",
+        nome: "Saturno",
+        titulo: "6. Saturno",
+        descricao: "Segundo maior planeta, facilmente reconhecido por seu extenso e brilhante sistema de anéis formados por gelo e rocha.",
+        raioOrbita: 0.97,             // Raio da 6ª órbita
+        angulo: 325,                  // Posição angular (325 graus)
+        raioPlaneta: 0.108,           // Raio da esfera 3D de Saturno
+        cor: "#EAB308",               // Cor amarela
+        temAneis: true,               // Ativa a criação do anel 3D ao redor do planeta
+        duracaoGiro: 5000
+      },
+      {
+        id: "urano",
+        nome: "Urano",
+        titulo: "7. Urano",
+        descricao: "Gigante de gelo de cor azul-esverdeada devido ao gás metano. Seu eixo de rotação é extremamente inclinado, girando quase 'deitado'.",
+        raioOrbita: 1.12,             // Raio da 7ª órbita
+        angulo: 120,                  // Posição angular (120 graus)
+        raioPlaneta: 0.090,           // Raio da esfera 3D de Urano
+        cor: "#38BDF8",               // Cor azul-ciano
+        duracaoGiro: 5500
+      },
+      {
+        id: "netuno",
+        nome: "Netuno",
+        titulo: "8. Netuno",
+        descricao: "Planeta mais distante do Sol. É um gigante de gelo azul-escuro marcado pelos ventos mais rápidos do Sistema Solar.",
+        raioOrbita: 1.26,             // Raio da 8ª órbita (mais externa)
+        angulo: 235,                  // Posição angular (235 graus)
+        raioPlaneta: 0.086,           // Raio da esfera 3D de Netuno
+        cor: "#1D4ED8",               // Cor azul-escuro
+        duracaoGiro: 5800
+      }
+    ];
+
+    // Referências aos elementos HTML e A-Frame da página
+    const cena = document.getElementById("cena-ra");
+    const marcador = document.getElementById("marcador-hiro");
+    const container = document.getElementById("sistema-solar");
+    const painelFlutuante = document.getElementById("painel-flutuante");
+    const tituloEl = document.getElementById("titulo-astro");
+    const descricaoEl = document.getElementById("descricao-astro");
+    const btnFechar = document.getElementById("btn-fechar");
+
+    const gruposAstros = [];        // Lista que guarda cada grupo 3D para detectar cliques na tela
+    let astroSelecionado = null;    // Guarda qual planeta está selecionado no momento
+
+    // =========================================================================
+    // CONTROLE DE DESTAQUE 3D (APROXIMAR DA CÂMERA/TELA E RETORNAR AO NORMAL)
+    // =========================================================================
+    const escalaDestaque = 1.65;    // Multiplicador de tamanho quando o planeta é destacado em 3D
+    const avancoFrente3D = 0.22;    // Quanto o planeta avança para frente (eixo +Y local do marcador = direção da câmera)
+    const elevacaoDestaque = 0.16;  // Leve elevação em 3D para o planeta ganhar destaque sobre o plano orbital
+
+    // Aplica ou remove o destaque 3D de um planeta com transição suave a cada quadro
+    function atualizarDestaque3D() {
+      gruposAstros.forEach((item) => {
+        const estaSelecionado = astroSelecionado && astroSelecionado.astro.id === item.astro.id;
+        const alvoEscala = estaSelecionado ? escalaDestaque : 1.0;
+        const alvoX = estaSelecionado ? item.baseX * 1.12 : item.baseX;
+        const alvoY = estaSelecionado ? elevacaoDestaque : 0;
+        const alvoZ = estaSelecionado ? item.baseZ * 1.12 + avancoFrente3D : item.baseZ;
+
+        // Interpolação suave (lerp) para aproximar e retornar ao normal sem trancos
+        const posAtual = item.grupo.object3D.position;
+        posAtual.x += (alvoX - posAtual.x) * 0.16;
+        posAtual.y += (alvoY - posAtual.y) * 0.16;
+        posAtual.z += (alvoZ - posAtual.z) * 0.16;
+
+        const escAtual = item.grupo.object3D.scale;
+        const novaEsc = escAtual.x + (alvoEscala - escAtual.x) * 0.16;
+        escAtual.set(novaEsc, novaEsc, novaEsc);
+      });
+    }
+
+    // Restaura todos os planetas para sua posição e tamanho originais
+    function limparSelecao() {
+      astroSelecionado = null;
+      painelFlutuante.style.display = "none";
+    }
+
+    // Evento do botão ✕ para fechar o cartão informativo e retornar o planeta ao normal
+    btnFechar.addEventListener("click", (e) => {
+      e.stopPropagation();          // Impede que o clique no botão dispare outro evento na cena
+      limparSelecao();              // Retorna o planeta ao normal e esconde o cartão
+    });
+
+    // =========================================================================
+    // CRIAÇÃO DINÂMICA DOS OBJETOS 3D NA CENA (Órbitas, Planetas, Anéis e Setas)
+    // =========================================================================
+    astros.forEach((astro) => {
+      // 1. Cria a linha branca circular da órbita (para todos os planetas com raioOrbita > 0)
+      if (astro.raioOrbita > 0) {
+        const linhaOrbita = document.createElement("a-ring"); // Cria um anel 3D fino
+        linhaOrbita.setAttribute("position", "0 0 0");      // Centraliza no Sol
+        linhaOrbita.setAttribute("rotation", "-90 0 0");    // Deita o anel no plano horizontal (X, Z)
+        linhaOrbita.setAttribute("radius-inner", (astro.raioOrbita - 0.004).toFixed(4)); // Borda interna
+        linhaOrbita.setAttribute("radius-outer", (astro.raioOrbita + 0.004).toFixed(4)); // Borda externa
+        linhaOrbita.setAttribute("segments-theta", "96");   // Deixa o círculo bem liso
+        linhaOrbita.setAttribute("material", "color: #FFFFFF; opacity: 0.55; transparent: true; side: double; depthWrite: false");
+        container.appendChild(linhaOrbita);                 // Adiciona a órbita dentro do marcador
+      }
+
+      // Calcula a posição (x, z) do planeta sobre o círculo da órbita usando trigonometria
+      const rad = (astro.angulo * Math.PI) / 180;           // Converte graus em radianos
+      const x = astro.raioOrbita * Math.cos(rad);           // Coordenada no eixo X (esquerda/direita)
+      const z = astro.raioOrbita * Math.sin(rad);           // Coordenada no eixo Z (frente/trás)
+
+      // Cria um grupo 3D (<a-entity>) na posição exata do planeta
+      const grupo = document.createElement("a-entity");
+      grupo.setAttribute("position", `${x.toFixed(4)} 0 ${z.toFixed(4)}`);
+
+      // 2. Cria a esfera 3D do planeta (<a-sphere>)
+      const planeta = document.createElement("a-sphere");
+      planeta.setAttribute("radius", astro.raioPlaneta);    // Define o tamanho da esfera
+      planeta.setAttribute("segments-width", "36");         // Resolução horizontal da malha 3D
+      planeta.setAttribute("segments-height", "28");        // Resolução vertical da malha 3D
+      planeta.setAttribute("position", "0 0 0");            // Centralizado dentro do seu grupo
+      planeta.setAttribute("color", astro.cor);             // Aplica a cor do astro
+      if (astro.emissive) {
+        planeta.setAttribute("emissive", astro.emissive);   // Brilho próprio (usado no Sol)
+        planeta.setAttribute("emissive-intensity", astro.emissiveIntensity || "0.45");
+      }
+      // Configura o sombreado 3D para reagir às luzes da cena
+      planeta.setAttribute("material", `shader: standard; roughness: ${astro.id === "sol" ? "0.25" : "0.55"}; metalness: 0.1`);
+      // Animação contínua de rotação 360 graus no eixo Y
+      planeta.setAttribute("animation", `property: rotation; to: 0 360 0; loop: true; dur: ${astro.duracaoGiro}; easing: linear`);
+      grupo.appendChild(planeta);
+
+      // Adiciona um arco 3D sutil na superfície para destacar visualmente o giro do planeta
+      const faixa = document.createElement("a-torus");
+      faixa.setAttribute("radius", (astro.raioPlaneta * 0.995).toFixed(4));
+      faixa.setAttribute("radius-tubular", "0.004");
+      faixa.setAttribute("arc", "140");
+      faixa.setAttribute("rotation", "25 0 15");
+      faixa.setAttribute("material", "color: #FFFFFF; opacity: 0.28; transparent: true");
+      planeta.appendChild(faixa);
+
+      // Se o planeta tiver anéis (Saturno), cria o anel inclinado em 3D
+      if (astro.temAneis) {
+        const anel = document.createElement("a-ring");
+        anel.setAttribute("color", "#FDE047");              // Cor amarela clara dos anéis
+        anel.setAttribute("segments-theta", "64");
+        anel.setAttribute("radius-inner", (astro.raioPlaneta + 0.022).toFixed(3)); // Raio interno do anel
+        anel.setAttribute("radius-outer", (astro.raioPlaneta + 0.082).toFixed(3)); // Raio externo do anel
+        anel.setAttribute("rotation", "-72 18 12");         // Inclinação 3D característica de Saturno
+        anel.setAttribute("material", "shader: standard; roughness: 0.6; side: double");
+        grupo.appendChild(anel);
+      }
+
+      // 3. Cria o indicador acima do planeta (linha vertical + seta + nome)
+      const inicioLinhaY = astro.raioPlaneta + 0.012;       // Ponto inicial logo acima da superfície do planeta
+      const fimLinhaY = astro.raioPlaneta + 0.16;           // Ponto final onde fica o nome
+      const alturaLinha = fimLinhaY - inicioLinhaY;         // Comprimento da linha
+      const centroLinhaY = inicioLinhaY + alturaLinha / 2;  // Centro vertical da linha
+
+      const indicador = document.createElement("a-entity");
+      indicador.setAttribute("position", "0 0 0");
+      indicador.setAttribute("olhar-camera", "");           // Faz o nome e a seta olharem sempre para a câmera
+
+      // Linha fina vertical
+      const linha = document.createElement("a-plane");
+      linha.setAttribute("width", "0.008");
+      linha.setAttribute("height", alturaLinha.toFixed(3));
+      linha.setAttribute("position", `0 ${centroLinhaY.toFixed(3)} 0`);
+      linha.setAttribute("material", "color: #7DD3FC; opacity: 0.95; transparent: true; side: double");
+      indicador.appendChild(linha);
+
+      // Triângulo formando a ponta da seta apontando para o planeta
+      const seta = document.createElement("a-triangle");
+      seta.setAttribute("vertex-a", `-0.024 ${(inicioLinhaY + 0.042).toFixed(3)} 0`);
+      seta.setAttribute("vertex-b", `0.024 ${(inicioLinhaY + 0.042).toFixed(3)} 0`);
+      seta.setAttribute("vertex-c", `0 ${inicioLinhaY.toFixed(3)} 0`);
+      seta.setAttribute("material", "color: #7DD3FC; side: double");
+      indicador.appendChild(seta);
+
+      // Texto 3D com o nome do astro acima da linha
+      const textoNome = document.createElement("a-text");
+      textoNome.setAttribute("value", astro.nome);
+      textoNome.setAttribute("align", "center");
+      textoNome.setAttribute("color", "#FFFFFF");
+      textoNome.setAttribute("width", "1.15");
+      textoNome.setAttribute("position", `0 ${(fimLinhaY + 0.045).toFixed(3)} 0`);
+      indicador.appendChild(textoNome);
+
+      grupo.appendChild(indicador);                         // Anexa o indicador ao grupo do planeta
+      container.appendChild(grupo);                         // Adiciona o planeta completo na cena 3D
+
+      // Salva posição base (baseX, baseZ) para permitir destacar em 3D e retornar ao normal
+      gruposAstros.push({ astro, grupo, baseX: x, baseZ: z });
+    });
+
+    // =========================================================================
+    // TRECHO DE INTERAÇÃO: PROJEÇÃO 3D->2D, DETECÇÃO DE CLIQUE E CARTÃO LATERAL
+    // =========================================================================
+
+    // Converte a posição 3D de um planeta no mundo real para coordenadas (x, y) em pixels na tela
+    function projetarNaTela(objeto3D, camera) {
+      const posMundo = new THREE.Vector3();
+      objeto3D.updateMatrixWorld();                         // Atualiza a posição 3D atual do planeta
+      objeto3D.getWorldPosition(posMundo);                  // Obtém a coordenada 3D no espaço
+      posMundo.project(camera);                             // Projeta o ponto 3D na lente da câmera
+
+      const largura = window.innerWidth;
+      const altura = window.innerHeight;
+      return {
+        x: (posMundo.x * 0.5 + 0.5) * largura,              // Converte eixo X normalizado (-1 a 1) para pixels
+        y: (-posMundo.y * 0.5 + 0.5) * altura,            // Converte eixo Y normalizado (-1 a 1) para pixels
+        visivel: posMundo.z < 1                             // Verifica se o objeto está na frente da câmera
+      };
+    }
+
+    // Escuta o toque/clique na tela: destaca o planeta clicado ou retorna ao normal se clicar fora
+    window.addEventListener("pointerdown", (event) => {
+      if (painelFlutuante.contains(event.target)) return;   // Ignora se clicou dentro do próprio cartão
+      if (!marcador.object3D.visible || !cena.camera) {
+        limparSelecao();
+        return;
+      }
+
+      const toqueX = event.clientX;                         // Posição X do clique na tela
+      const toqueY = event.clientY;                         // Posição Y do clique na tela
+
+      let maisProximo = null;
+      let menorDistancia = Infinity;
+
+      // Percorre todos os 9 astros para ver qual foi clicado
+      gruposAstros.forEach((item) => {
+        const tela = projetarNaTela(item.grupo.object3D, cena.camera);
+        if (!tela.visivel) return;
+
+        // Calcula a distância do clique até o centro do planeta e até o nome dele
+        const distCentro = Math.hypot(toqueX - tela.x, toqueY - tela.y);
+        const distNome = Math.hypot(toqueX - tela.x, toqueY - (tela.y - 26));
+        const dist = Math.min(distCentro, distNome);
+
+        // Define a área sensível ao toque proporcional ao tamanho do planeta (mínimo 34px)
+        const raioToque = Math.max(34, item.astro.raioPlaneta * 260);
+        if (dist <= raioToque && dist < menorDistancia) {
+          menorDistancia = dist;
+          maisProximo = item;                               // Marca este astro como o selecionado
+        }
+      });
+
+      // Se encontrou um planeta clicado, destaca em 3D e exibe o cartão ao lado dele
+      if (maisProximo) {
+        astroSelecionado = maisProximo;
+        tituloEl.textContent = maisProximo.astro.titulo;       // Atualiza o título no cartão
+        descricaoEl.textContent = maisProximo.astro.descricao; // Atualiza a explicação no cartão
+        painelFlutuante.style.display = "block";               // Torna o cartão visível
+      } else {
+        // Clicou fora de qualquer planeta na tela: retorna o planeta ao normal e fecha o cartão
+        limparSelecao();
+      }
+    });
+
+    // Atualiza continuamente o destaque 3D e a posição do cartão ao lado do planeta selecionado
+    function atualizarLoopCena() {
+      atualizarDestaque3D();
+
+      if (astroSelecionado && marcador.object3D.visible && cena.camera) {
+        const tela = projetarNaTela(astroSelecionado.grupo.object3D, cena.camera);
+        if (tela.visivel) {
+          painelFlutuante.style.display = "block";
+          const larguraTela = window.innerWidth;
+          const alturaTela = window.innerHeight;
+
+          // Se o planeta estiver no canto direito da tela, abre o cartão para a esquerda para não cortar
+          if (tela.x > larguraTela * 0.58) {
+            painelFlutuante.classList.add("lado-esquerdo");
+          } else {
+            painelFlutuante.classList.remove("lado-esquerdo");
+          }
+
+          // Impede que o cartão saia pelas bordas superior ou inferior da tela
+          const yLimitado = Math.max(70, Math.min(alturaTela - 70, tela.y));
+          painelFlutuante.style.left = `${tela.x.toFixed(1)}px`; // Move horizontalmente junto ao planeta
+          painelFlutuante.style.top = `${yLimitado.toFixed(1)}px`; // Move verticalmente junto ao planeta
+        }
+      } else if (!marcador.object3D.visible) {
+        painelFlutuante.style.display = "none";             // Esconde o cartão se o marcador sair da câmera
+      }
+
+      requestAnimationFrame(atualizarLoopCena);             // Repete a atualização a cada quadro
+    }
+
+    requestAnimationFrame(atualizarLoopCena);               // Inicia o loop contínuo
+  </script>
+
+</body>
+</html>
